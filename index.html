@@ -613,7 +613,8 @@ function workText(ds, w, short){
   const {type,row} = courseInfo(ds, w.course);
   const name = `${TYPE_LABEL[type]} ${fmtCourse(w.course)}`;
   if (short) return row ? `${row.s} ${w.course}` : `${w.course}`;
-  return row ? `${name} · ${row.s}–${row.e}${overnight(row.s,row.e)?' (익일)':''}` : `${name} · 근무표에 시간 없음`;
+  const bus = w.bus ? ` · 🚌 ${w.bus}` : '';
+  return (row ? `${name} · ${row.s}–${row.e}${overnight(row.s,row.e)?' (익일)':''}` : `${name} · 근무표에 시간 없음`) + bus;
 }
 function fmtCourse(c){ c = String(c); return c === '휴무' ? c : c.replace(/^(오전|오후)\s*(\d+)$/, '$1 $2') + '코스'; }
 function fmtTime(t){
@@ -691,18 +692,22 @@ function parseLine(line, base){
   { const nb = s.match(/(\d)\s*박\s*(\d)\s*일/); if (!endDate && nb && +nb[2] >= 2) endDate = addDays(date, +nb[2] - 1); }
   const eds = endDate && ymd(endDate) > ds && dd0(ds, ymd(endDate)) <= 60 ? ymd(endDate) : null;
 
-  // 남편 근무
-  const _hn = (state.config.names.hus||'').replace(/[^가-힣A-Za-z]/g,''); const quick = s.match(new RegExp(`^\\s*(?:근무|남편|신랑|[가-힣]{2,3}\\s*근무${_hn ? '|(?:' + (state.config.names.surname||'') + ')?' + _hn : ''})?\\s*(오전|오후|전|후)\\s*(\\d{1,2})\\s*(?:코스)?\\s*(?:근무)?\\s*$`));
-  if (quick) return { kind:'work', date:ds, course: (quick[1].length === 1 ? '오' + quick[1] : quick[1]) + quick[2], notes };
+  // 남편 근무 (+ 차량번호: "차 1234", "71가1234", "1234호", 맨 끝 4자리)
+  const s0 = s; let bus = '';
+  { const bm = s.match(/(?:차량?\s*(?:번호)?|버스|호차)\s*:?\s*(\d{2,3}\s*[가-힣]\s*\d{4}|\d{2,4})(?:\s*호차?)?|(\d{2,3}\s*[가-힣]\s*\d{4})|(\d{2,4})\s*호차?(?![가-힣])/);
+    if (bm) { bus = (bm[1] || bm[2] || bm[3]).replace(/\s/g, ''); s = s.replace(bm[0], ' '); } }
+  const _hn = (state.config.names.hus||'').replace(/[^가-힣A-Za-z]/g,''); const quick = s.match(new RegExp(`^\\s*(?:근무|남편|신랑|[가-힣]{2,3}\\s*근무${_hn ? '|(?:' + (state.config.names.surname||'') + ')?' + _hn : ''})?\\s*(오전|오후|전|후)\\s*(\\d{1,2})\\s*(?:코스)?\\s*(?:근무)?\\s*(\\d{4})?\\s*$`));
+  if (quick) return { kind:'work', date:ds, course: (quick[1].length === 1 ? '오' + quick[1] : quick[1]) + quick[2], bus:bus || quick[3] || '', notes };
   let wm = s.match(/(오전|오후)?\s*(?:평일|토요일|토|공휴일|일요일|일공휴일)?\s*(오전|오후)?\s*(\d{1,2})\s*코스/);
   if (!wm) { const w2 = s.match(/근무\s*(오전|오후)?\s*(\d{1,2})(?!\s*[시:\d])/); if (w2) wm = [w2[0], w2[1], null, w2[2]]; }
   if (wm) {
     const per = wm[1] || wm[2] || '';
     if (!per) notes.push('오전/오후를 같이 적어 주세요');
-    return { kind:'work', date:ds, course: per + wm[3], notes };
+    return { kind:'work', date:ds, course: per + wm[3], bus, notes };
   }
   if (/(휴무|비번|쉬는\s*날)/.test(s) && /(남편|신랑|근무|휴무|비번)/.test(s) && s.replace(/(남편|신랑|휴무|비번|쉬는\s*날|근무|[\s,])/g,'').length === 0)
     return { kind:'work', date:ds, course:'휴무', notes };
+  s = s0; // 근무가 아니면 차량번호로 떼어 낸 글자를 되돌려요
 
   // 시간
   const TRE = /(오전|오후|저녁|밤|아침|새벽|낮)?\s*(\d{1,2})\s*(?:[:：]\s*(\d{2})|시\s*(?:(\d{1,2})\s*분|(반))?)/g;
@@ -823,7 +828,7 @@ const api = {
   async addEvent(e){ if (local){ state.events.push({ id:'l'+Date.now()+Math.random().toString(36).slice(2,6), ...e }); lsave(); render(); return; } e = normEvent(e); const ref = await db.collection('events').add({ ...e, ...stamp() }); logChange('new','event',ref.id,descEvent(e),e.date,undefined,evVis(e)); },
   async setEvent(id,e){ if (local){ const i = state.events.findIndex(x=>x.id===id); if (i>=0) state.events[i] = { id, ...e }; lsave(); render(); return; } const before = state.events.find(x => x.id === id); e = normEvent(e); await db.doc('events/'+id).set({ ...e, ...stamp() }); logChange(before ? 'edit' : 'new','event',id,descEvent(e),e.date,diffEvent(before, e),evVis(before, e)); },
   async delEvent(id){ if (local){ state.events = state.events.filter(x=>x.id!==id); lsave(); render(); return; } const before = state.events.find(x => x.id === id); await db.doc('events/'+id).delete(); if (before) logChange('del','event',id,descEvent(before),before.date,undefined,evVis(before)); },
-  async setWork(ds,w){ if (local){ state.work[ds] = w; lsave(); render(); return; } const before = state.work[ds]; await db.doc('work/'+ds).set({ ...w, ...stamp() }); if (!before || before.course !== w.course) logChange(before ? 'edit' : 'new','work',ds,workText(ds,w),ds, before ? [`${workText(ds,before)} → ${workText(ds,w)}`] : []); },
+  async setWork(ds,w){ if (local){ state.work[ds] = w; lsave(); render(); return; } const before = state.work[ds]; await db.doc('work/'+ds).set({ ...w, ...stamp() }); if (!before || before.course !== w.course || (before.bus || '') !== (w.bus || '')) logChange(before ? 'edit' : 'new','work',ds,workText(ds,w),ds, before ? [before.course !== w.course ? `${workText(ds,before)} → ${workText(ds,w)}` : `차량 ${before.bus || '없음'} → ${w.bus || '없음'}`] : []); },
   async delWork(ds){ if (local){ delete state.work[ds]; lsave(); render(); return; } const before = state.work[ds]; await db.doc('work/'+ds).delete(); if (before) logChange('del','work',ds,workText(ds,before),ds); },
   async addAnniv(a){ if (local){ state.annivs.push({ id:'a'+Date.now(), ...a }); lsave(); render(); return; } const ref = await db.collection('annivs').add({ ...a, ...stamp() }); logChange('new','anniv',ref.id,descAnniv(a),'',undefined,a.who === 'couple' ? ['me','hus'] : null); },
   async setAnniv(id,a){ if (local){ const i = state.annivs.findIndex(x=>x.id===id); if (i>=0) state.annivs[i] = { id, ...a }; lsave(); render(); return; } const before = state.annivs.find(x => x.id === id); await db.doc('annivs/'+id).set({ ...a, ...stamp() }); const ch = before && descAnniv(before) !== descAnniv(a) ? [`${descAnniv(before)} → ${descAnniv(a)}`] : []; logChange('edit','anniv',id,descAnniv(a),'',ch,a.who === 'couple' || (before && before.who === 'couple') ? ['me','hus'] : null); },
@@ -2443,7 +2448,7 @@ function dayView(){
   if (showWork()) {
     if (w && w.course !== '휴무') {
       const {row} = courseInfo(ds, w.course);
-      h += `<button class="workcard" data-work="${ds}"><div class="grow"><div class="sub">${esc(catLabel('work'))} · ${TYPE_LABEL[type]} ${esc(fmtCourse(w.course))}</div><div class="big">${row ? `${row.s} – ${row.e}` : '시간 미등록'}</div>${row ? `<div class="sub">${dur(row.s,row.e)}${overnight(row.s,row.e)?' · 다음날 퇴근':''}</div>` : '<div class="sub">설정 › 근무표에 이 코스 시간을 넣어 주세요</div>'}</div><span class="sub">변경</span></button>`;
+      h += `<button class="workcard" data-work="${ds}"><div class="grow"><div class="sub">${esc(catLabel('work'))} · ${TYPE_LABEL[type]} ${esc(fmtCourse(w.course))}${w.bus ? ` · 🚌 ${esc(w.bus)}` : ''}</div><div class="big">${row ? `${row.s} – ${row.e}` : '시간 미등록'}</div>${row ? `<div class="sub">${dur(row.s,row.e)}${overnight(row.s,row.e)?' · 다음날 퇴근':''}</div>` : '<div class="sub">설정 › 근무표에 이 코스 시간을 넣어 주세요</div>'}</div><span class="sub">변경</span></button>`;
     } else if (w) {
       h += `<button class="workcard none" data-work="${ds}"><div class="grow"><b>${esc(catLabel('work'))}</b> · 휴무</div><span>변경</span></button>`;
     } else if (!state.readOnly) {
@@ -2468,7 +2473,7 @@ function searchView(){
   let h = '', total = 0;
   // 일정 (+ 근무)
   const hits = state.events.filter(e => evMatches(e, state.filter) && (has(e.title) || has(e.memo) || has(evLabel(e)) || has(e.emoji)));
-  const workHits = showWork() ? Object.entries(state.work).filter(([ds,w]) => has(workText(ds,w)) || String(w.course).includes(q.replace(/\s|코스/g,''))) : [];
+  const workHits = showWork() ? Object.entries(state.work).filter(([ds,w]) => has(workText(ds,w)) || has(w.bus) || String(w.course).includes(q.replace(/\s|코스/g,''))) : [];
   const dates = [...new Set([...hits.map(e=>e.date), ...workHits.map(([d])=>d)])].sort();
   const up = dates.filter(d => d >= td || hits.some(e => e.date === d && evEnd(e) >= td)), past = dates.filter(d => !up.includes(d)).reverse();
   const block = list => list.map(ds => `<section class="dcard"><button class="dhead" data-goday="${ds}"><span class="d">${dLabel(ds)}</span></button><div class="items">${
@@ -2524,7 +2529,7 @@ function renderPreview(){
     if (d.kind === 'notice') return `<div class="pv"><span class="cbtn" style="--c:var(--accent)">공지</span><span class="pt">${esc(d.text)}</span><span class="hint">${d.until ? dLabel(d.until)+'까지' : '기한 없음'}</span></div>`;
     if (d.kind === 'work') {
       const {row} = courseInfo(d.date, d.course);
-      return `<div class="pv"><span class="pd">${dLabel(d.date)}</span><span class="cbtn" style="--c:${catVar('work')}">근무</span><span class="pt">${d.course==='휴무'?'휴무':`${TYPE_LABEL[dayType(d.date)]} ${esc(fmtCourse(d.course))} ${row?`${row.s}–${row.e}`:'(시간 미등록)'}`}</span></div>`;
+      return `<div class="pv"><span class="pd">${dLabel(d.date)}</span><span class="cbtn" style="--c:${catVar('work')}">근무</span><span class="pt">${d.course==='휴무'?'휴무':`${TYPE_LABEL[dayType(d.date)]} ${esc(fmtCourse(d.course))} ${row?`${row.s}–${row.e}`:'(시간 미등록)'}${d.bus ? ` · 🚌 ${esc(d.bus)}` : ''}`}</span></div>`;
     }
     return `<div class="pv"><span class="pd">${d.endDate ? spanLabel(d) : dLabel(d.date)}${d.start?' '+fmtTime(d.start):''}${d.end?'~'+fmtTime(d.end).replace(/오전 |오후 /,''):''}</span><button class="cbtn" data-cyc="${i}" style="--c:${evColors(d)[0]}" title="눌러서 대상 바꾸기">${esc(evLabel(d))}</button><span class="pt">${esc(d.title)}</span>${d.notes.length?`<span class="hint">${esc(d.notes.join(' · '))}</span>`:''}</div>`;
   }).join('');
@@ -2540,7 +2545,7 @@ async function addDrafts(){
       if (d.kind === 'money') { if (d.amount) await api.addMoney({ type:d.type, amount:d.amount, inst:d.inst || 0, goal:d.goal || '', merchant:d.merchant, card:d.card, cat:d.cat, date:d.date, time:'', who:state.myWho || 'me', memo:'', cancelled:false, review:false, src:'manual' }); continue; }
       if (d.kind === 'notice') { await api.addNotice({ text:d.text, until:d.until }); continue; }
       if (d.kind === 'cycle') { if (cycOwner()) { if (d.act === 'end') await cycEnd(d.date); else await cycStart(d.date); } continue; }
-      if (d.kind === 'work') await api.setWork(d.date, { course:d.course });
+      if (d.kind === 'work') await api.setWork(d.date, { course:d.course, ...(d.bus ? { bus:d.bus } : d.course !== '휴무' && state.work[d.date] && state.work[d.date].bus && state.work[d.date].course === d.course ? { bus:state.work[d.date].bus } : {}) });
       else await api.addEvent({ date:d.date, ...(d.endDate ? { endDate:d.endDate } : {}), start:d.start||'', end:d.end||'', title:d.title, cat:catFromPeople(d.people), people:d.people, memo:'' });
     }
     $('#quick').value = ''; state.drafts = []; renderPreview(); autosize();
@@ -2702,11 +2707,13 @@ function phEditor(box, init, ro){
     }
   };
 }
+function lastBus(ds){ const ks = Object.keys(state.work).filter(k => k < ds && state.work[k].bus).sort(); return ks.length ? state.work[ks[ks.length - 1]].bus : ''; }
 function editWork(ds){
   if (state.readOnly) return;
-  const type = dayType(ds), list = state.config.roster?.[type] || [], cur = state.work[ds]?.course;
+  const type = dayType(ds), list = state.config.roster?.[type] || [], cur = state.work[ds]?.course, curBus = state.work[ds]?.bus || '', prevBus = lastBus(ds);
   openSheet(`
     <div class="sh"><h3>${dLabel(ds)} 근무</h3><button class="ghost" data-close>닫기</button></div>
+    <div class="fld" style="margin:0"><label for="w_bus">🚌 차량번호</label><div class="inrow" style="display:flex;gap:6px"><input id="w_bus" value="${esc(curBus)}" placeholder="${prevBus ? `지난번 ${esc(prevBus)}` : '예: 1234 또는 71가1234'}" autocomplete="off" style="flex:1;min-width:0">${prevBus && !curBus ? `<button class="ghost" id="w_prev" type="button">지난번 ${esc(prevBus)}</button>` : ''}${cur ? '<button class="ghost" id="w_bsave" type="button">저장</button>' : ''}</div><div class="help" style="margin-top:4px">${cur ? '번호만 바꾸려면 적고 저장, 코스를 바꾸려면 아래 코스를 눌러요' : '번호를 먼저 적고 코스를 누르면 같이 저장돼요 (비워 둬도 돼요)'}</div></div>
     <div class="pill" style="align-self:flex-start">${esc(holidayName(ds) ? holidayName(ds)+' → ' : '')}${TYPE_LABEL[type]} 근무표 적용</div>
     ${list.length ? (() => { const btn = r => `<button class="course" data-c="${esc(r.c)}" aria-pressed="${String(cur)===String(r.c)}"><b>${esc(fmtCourse(r.c).replace(/^(오전|오후) /,''))}</b><span>${r.s}–${r.e}</span></button>`;
         const groups = [['오전', list.filter(r => /^오전/.test(r.c))], ['오후', list.filter(r => /^오후/.test(r.c))], ['', list.filter(r => !/^오[전후]/.test(r.c))]].filter(g => g[1].length);
@@ -2716,8 +2723,12 @@ function editWork(ds){
          <button class="ghost" data-c="휴무">휴무로 표시</button>`}
     ${cur ? '<button class="danger" id="w_del" style="align-self:flex-start">삭제</button>' : ''}`,
   root => {
-    root.querySelectorAll('[data-c]').forEach(b => b.addEventListener('click', async () => { try { await api.setWork(ds, { course:b.dataset.c }); closeSheet(); toast(`${dLabel(ds)} ${fmtCourse(b.dataset.c)}`); } catch(e){ fail(e); } }));
-    const sv = root.querySelector('#w_save'); if (sv) sv.addEventListener('click', async () => { const v = root.querySelector('#w_c').value.replace(/코스/g,'').trim(); if (!v) return; try { await api.setWork(ds, { course:v }); closeSheet(); } catch(e){ fail(e); } });
+    const busIn = root.querySelector('#w_bus'), busV = () => busIn.value.replace(/\s/g, '').slice(0, 12);
+    const withBus = (course, b) => course === '휴무' || !b ? { course } : { course, bus:b };
+    const pv = root.querySelector('#w_prev'); if (pv) pv.addEventListener('click', () => { busIn.value = prevBus; pv.remove(); });
+    root.querySelectorAll('[data-c]').forEach(b => b.addEventListener('click', async () => { try { await api.setWork(ds, withBus(b.dataset.c, busV())); closeSheet(); toast(`${dLabel(ds)} ${fmtCourse(b.dataset.c)}${busV() && b.dataset.c !== '휴무' ? ' · 🚌 ' + busV() : ''}`); } catch(e){ fail(e); } }));
+    const bs = root.querySelector('#w_bsave'); if (bs) bs.addEventListener('click', async () => { try { await api.setWork(ds, withBus(cur, busV())); closeSheet(); toast(busV() ? `🚌 ${busV()} 저장했어요` : '차량번호를 지웠어요'); } catch(e){ fail(e); } });
+    const sv = root.querySelector('#w_save'); if (sv) sv.addEventListener('click', async () => { const v = root.querySelector('#w_c').value.replace(/코스/g,'').trim(); if (!v) return; try { await api.setWork(ds, withBus(v, busV())); closeSheet(); } catch(e){ fail(e); } });
     const dl = root.querySelector('#w_del'); if (dl) armDelete(dl, async () => { try { await api.delWork(ds); closeSheet(); } catch(e){ fail(e); } });
   });
 }
@@ -2917,7 +2928,7 @@ try { history.replaceState(null, '', '#' + viewHash()); } catch(e){}
 boot();
 if ('serviceWorker' in navigator) { window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); }); }
 /* 휴대폰에 오래 켜 둔 앱도 새 버전을 받도록: 화면에 돌아올 때·30분마다 확인 */
-const APP_VER = 'family-cal-v34';
+const APP_VER = 'family-cal-v35';
 async function checkUpdate(){
   try {
     const t = await (await fetch('sw.js?ts=' + Date.now(), { cache:'no-store' })).text();
