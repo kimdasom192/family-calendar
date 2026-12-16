@@ -147,6 +147,7 @@ button.bar{display:block;width:100%;border:0;background:none;padding:0;text-alig
 .ev.bar{border-radius:0;border-left:0;margin-left:-3px;margin-right:-4px;padding-left:4px;position:relative;z-index:1;font-weight:600}
 .ev.bar.s{border-left:2px solid var(--c);border-radius:3px 0 0 3px;margin-left:0;padding-left:3px}
 .ev.bar.e{margin-right:0;border-top-right-radius:3px;border-bottom-right-radius:3px}
+.ev.bar.gap{visibility:hidden}
 .sync{display:inline-flex;align-items:center;gap:5px;border:0;border-radius:999px;padding:1px 8px;font-size:11px;font-weight:600;letter-spacing:0;background:var(--surface2);color:var(--muted)}
 .sync::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
 .sync.ok{color:var(--accent);background:color-mix(in srgb,var(--accent) 14%,transparent)}
@@ -2392,24 +2393,39 @@ function monthView(){
   const weeks = Math.ceil((first.getDay() + last.getDate()) / 7);
   const td = ymd(today0());
   let h = '<div class="mgrid">' + [...WD].map((w,i) => `<div class="dow ${i===0?'sun':i===6?'sat':''}">${w}</div>`).join('');
+  // 여러 날 일정: 주마다 줄(lane)을 정해 두고, 그 주 내내 같은 줄에 막대가 이어지게
+  const LANES = 2, laneOf = [];
+  for (let wk = 0; wk < weeks; wk++) {
+    const ws = ymd(addDays(start, wk*7)), we = ymd(addDays(start, wk*7 + 6)), seen = new Map();
+    for (let j = 0; j < 7; j++) visibleEvents(ymd(addDays(start, wk*7 + j))).filter(isSpan).forEach(e => seen.set(e.id, e));
+    const list = [...seen.values()].sort((a, b) => a.date.localeCompare(b.date) || evEnd(b).localeCompare(evEnd(a)) || String(a.id).localeCompare(String(b.id)));
+    const ends = [], m = new Map();
+    list.forEach(e => { const a = e.date < ws ? ws : e.date, b = evEnd(e) > we ? we : evEnd(e); let L = ends.findIndex(x => x < a); if (L < 0) { L = ends.length; ends.push(''); } ends[L] = b; m.set(e.id, L); });
+    laneOf.push(m);
+  }
   for (let i = 0; i < weeks*7; i++){
     const d = addDays(start, i), ds = ymd(d), hn = holidayName(ds);
     const evs = visibleEvents(ds), w = showWork() ? state.work[ds] : null;
     const red = d.getDay()===0 || hn;
     const cy = cycDay(ds), kcy = cycDay(ds, kc);
     let inner = `<span class="dn ${red?'sun':d.getDay()===6?'sat':''}"><b>${d.getDate()}</b>${cy ? `<i class="cy ${cy.kind}"></i>` : ''}${kcy && kcy.kind !== 'fertile' ? `<i class="cy kc ${kcy.kind}" title="${esc(cycName('kid1'))}"></i>` : ''}</span>`;
-    const bars = evs.filter(isSpan).slice(0, 2);
-    bars.forEach(e => { const st = e.date === ds, en = evEnd(e) === ds, row = st || d.getDay() === 0 || i === 0;
-      inner += `<span class="ev bar ${st ? 's' : ''} ${en ? 'e' : ''} ${isNew(e)?'isnew':''}" style="${evStyle(e)}">${row ? esc(evTitle(e)) : '&nbsp;'}</span>`; });
+    const lanes = laneOf[Math.floor(i / 7)], spans = evs.filter(isSpan), byLane = [];
+    spans.forEach(e => { const L = lanes.get(e.id); if (L != null && L < LANES) byLane[L] = e; });
+    const bars = byLane.filter(Boolean), hiddenSpans = spans.length - bars.length;
+    for (let L = 0; L < byLane.length; L++) { const e = byLane[L];
+      if (!e) { inner += '<span class="ev bar gap" aria-hidden="true">&nbsp;</span>'; continue; }
+      const st = e.date === ds, en = evEnd(e) === ds, row = st || d.getDay() === 0;
+      inner += `<span class="ev bar ${st ? 's' : ''} ${en ? 'e' : ''} ${isNew(e)?'isnew':''}" style="${evStyle(e)}">${row ? esc(evTitle(e)) : '&nbsp;'}</span>`; }
     shareDays(ds).filter(x => x.kind === 'cond').forEach(x => { inner += kidShare(x.s) ? `<span class="cyx kx" title="${esc(cycName(x.s.owner))} 감정 주의">⚠️ ${esc(cycName(x.s.owner))}</span>` : `<span class="cyx" title="다솜 컨디션 저하 예상">🌧 다솜</span>`; });
     if (hn) inner += `<span class="hname">${esc(hn)}</span>`;
     const avs = annivsOn(ds);
     avs.slice(0,2).forEach(x => { inner += `<span class="av" style="--c:${annivColor(x.a)}">${annivIcon(x.a)}${esc(annivTitle(x.a))}</span>`; });
     if (w) inner += `<span class="wk ${w.course==='휴무'?'off':''}">${esc(workText(ds,w,true))}</span>`;
-    const rest = evs.filter(e => !bars.includes(e));
-    const max = Math.max(1, 3 - (w ? 1 : 0) - Math.min(avs.length, 2) - bars.length);
+    const rest = evs.filter(e => !isSpan(e));
+    const max = Math.max(1, 3 - (w ? 1 : 0) - Math.min(avs.length, 2) - byLane.length);
     rest.slice(0,max).forEach(e => { inner += `<span class="ev ${evCat(e)==='multi'?'multi':''} ${isNew(e)?'isnew':''}" style="${evStyle(e)}">${esc(evTitle(e))}</span>`; });
-    if (rest.length > max) inner += `<span class="more">+${rest.length-max}</span>`;
+    const more = Math.max(0, rest.length - max) + hiddenSpans;
+    if (more) inner += `<span class="more">+${more}</span>`;
     h += `<button class="cell ${d.getMonth()!==c.getMonth()?'out':''} ${ds===td?'today':''} ${state.workMode?'pick':''}" data-day="${ds}" aria-label="${esc(dLabel(ds))}">${inner}</button>`;
   }
   return h + '</div>' + (state.loaded || local ? '' : '<p class="empty">일정을 불러오는 중…</p>');
@@ -2928,7 +2944,7 @@ try { history.replaceState(null, '', '#' + viewHash()); } catch(e){}
 boot();
 if ('serviceWorker' in navigator) { window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); }); }
 /* 휴대폰에 오래 켜 둔 앱도 새 버전을 받도록: 화면에 돌아올 때·30분마다 확인 */
-const APP_VER = 'family-cal-v35';
+const APP_VER = 'family-cal-v36';
 async function checkUpdate(){
   try {
     const t = await (await fetch('sw.js?ts=' + Date.now(), { cache:'no-store' })).text();
