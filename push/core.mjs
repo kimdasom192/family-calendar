@@ -16,6 +16,7 @@ const DEF = { me:'엄마', hus:'아빠', kid1:'첫째', kid2:'둘째', couple:'�
 const ELDER = { mil:'시어머니', fil:'시아버지', mom:'엄마', dad:'아빠' };
 const KIND = { event:'일정', work:'근무', anniv:'기념일', notice:'공지' };
 const PARENTS = ['me', 'hus'];
+const WORK_SLOTS = [8, 10, 13, 15, 17]; // 근무 입력 알림 시각
 const KID_COND = nm => `⚠️ ${nm} 감정 주의 · 오늘은 잔소리 쉬고 말 한마디 부드럽게 🫶`;
 const KID_WARN = (nm, d) => d >= 2 ? `⚠️ ${nm} 감정 주의보 D-${d} · 말투 미리 말랑하게 🍬` : `⚠️ ${nm} 감정 주의보 내일 발령 · 오늘부터 부드럽게 🫶`;
 const ACT = { new:'새', edit:'바뀐', del:'지운' };
@@ -165,6 +166,16 @@ export async function run(db, send, now = new Date(), log = console.log){
     if (daytime) for (const c of conds) {
       if (!c.to.includes(who) || sent[c.key]) continue;
       sent[c.key] = now.getTime(); msgs.push({ title:c.title, body:c.body, tag:'cond', at:now.getTime() });
+    }
+    // 근무 입력 알림 (아빠만): 8·10·13·15·17시에 내일 근무가 비어 있으면
+    if (who === 'hus') {
+      const slot = [...WORK_SLOTS].reverse().find(h => hour >= h);
+      const lim = slot == null ? -1 : (WORK_SLOTS[WORK_SLOTS.indexOf(slot) + 1] ?? slot + 3);
+      if (slot != null && hour < lim) {
+        const tm = ymd(addDays(today, 1));
+        const key = `workmiss:${tm}:${slot}`;
+        if (!sent[key] && !(await db.get(`work/${tm}`))) { sent[key] = now.getTime(); msgs.push({ title:'🚌 내일 근무를 아직 안 넣었어요', body:`${dLabel(tm)} 근무가 비어 있어요. 눌러서 코스를 넣어 주세요.`, tag:'workmiss', at:now.getTime() }); }
+      }
     }
     // 연결 시험
     let testAt = st.testAt || 0;
