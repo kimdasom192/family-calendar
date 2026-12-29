@@ -17,6 +17,12 @@ const ELDER = { mil:'시어머니', fil:'시아버지', mom:'엄마', dad:'아�
 const KIND = { event:'일정', work:'근무', anniv:'기념일', notice:'공지' };
 const PARENTS = ['me', 'hus'];
 const WORK_SLOTS = [8, 10, 13, 15, 17]; // 근무 입력 알림 시각
+const PLAN_SLOTS = [15, 20]; // 내일 일정 알림 시각
+const slotNow = (slots, hour) => { const s = [...slots].reverse().find(h => hour >= h); if (s == null) return null; const nx = slots[slots.indexOf(s) + 1] ?? s + 3; return hour < nx ? s : null; };
+const fmtCourse = c => { const m = String(c || '').match(/^(오전|오후)\s*(\d+)$/); return m ? `${m[1]} ${m[2]}코스` : String(c || ''); };
+const GROUPS = { family:['me','hus','kid1','kid2'], couple:['me','hus'], kids:['kid1','kid2'] };
+const peopleOf = e => Array.isArray(e.people) && e.people.length ? e.people : (GROUPS[e.cat] || [e.cat || 'me']);
+function whoText(ps, L){ const set = [...new Set(ps)].sort().join(); for (const [k, v] of Object.entries(GROUPS)) if ([...v].sort().join() === set) return DEF[k]; return ps.map(L).join('·'); }
 const KID_COND = nm => `⚠️ ${nm} 감정 주의 · 오늘은 잔소리 쉬고 말 한마디 부드럽게 🫶`;
 const KID_WARN = (nm, d) => d >= 2 ? `⚠️ ${nm} 감정 주의보 D-${d} · 말투 미리 말랑하게 🍬` : `⚠️ ${nm} 감정 주의보 내일 발령 · 오늘부터 부드럽게 🫶`;
 const ACT = { new:'새', edit:'바뀐', del:'지운' };
@@ -119,6 +125,10 @@ export async function run(db, send, now = new Date(), log = console.log){
   }
 
   const annivs = await db.list('annivs');
+  // 내일 일정 (15시·20시)
+  const planSlot = slotNow(PLAN_SLOTS, hour), tmd = ymd(addDays(today, 1));
+  const tmEvents = planSlot == null ? [] : (await db.list('events')).filter(e => e.date === tmd || (e.endDate && e.date < tmd && tmd <= e.endDate));
+  const tmWork = planSlot == null ? null : await db.get(`work/${tmd}`);
   // 다솜 컨디션 표시 (실제 기간 · 예정일 지나 미뤄지는 중) — 날마다 아침 한 번
   // 컨디션 표시(다솜 · 첫째): 실제 기간 · 예정일 지나 미뤄지는 중 — 날마다 아침 한 번
   const conds = [];
@@ -166,6 +176,23 @@ export async function run(db, send, now = new Date(), log = console.log){
     if (daytime) for (const c of conds) {
       if (!c.to.includes(who) || sent[c.key]) continue;
       sent[c.key] = now.getTime(); msgs.push({ title:c.title, body:c.body, tag:'cond', at:now.getTime() });
+    }
+    if (planSlot != null) {
+      const key = `plan:${tmd}:${planSlot}`;
+      if (!sent[key]) {
+        const mineEv = tmEvents.filter(e => PARENTS.includes(who) || peopleOf(e).includes(who));
+        const sp = e => !!(e.endDate && e.endDate > e.date);
+        mineEv.sort((a, b) => (sp(b) - sp(a)) || (a.start || '').localeCompare(b.start || '') || (a.title || '').localeCompare(b.title || ''));
+        const lines = [];
+        if (who === 'hus' && tmWork) lines.push(tmWork.course === '휴무' ? '🚌 휴무' : `🚌 ${fmtCourse(tmWork.course)}${tmWork.bus ? ` · 차량 ${tmWork.bus}` : ''}`);
+        for (const e of mineEv) {
+          const t = (e.emoji ? e.emoji + ' ' : '') + (e.title || '');
+          const n = sp(e) ? ` (${dd0(e.date, tmd) + 1}/${dd0(e.date, e.endDate) + 1}일째)` : '';
+          const w = PARENTS.includes(who) ? ` · ${whoText(peopleOf(e), L)}` : '';
+          lines.push(`${e.start ? e.start + ' ' : ''}${t}${n}${w}`);
+        }
+        if (lines.length) { sent[key] = now.getTime(); msgs.push({ title:`📅 내일 ${dLabel(tmd)} 일정 ${lines.length}개`, body:lines.slice(0, 8).join('\n') + (lines.length > 8 ? `\n외 ${lines.length - 8}개` : ''), tag:'plan', at:now.getTime() }); }
+      }
     }
     // 근무 입력 알림 (아빠만): 8·10·13·15·17시에 내일 근무가 비어 있으면
     if (who === 'hus') {
