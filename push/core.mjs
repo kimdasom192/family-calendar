@@ -1,5 +1,5 @@
 // 가족달력 휴대폰 알림: 새 소식(log)·기념일·주기 알림을 모아 각자 휴대폰으로 보내요.
-// GitHub Actions가 5분마다 실행해요. 시간대는 TZ=Asia/Seoul 기준이에요.
+// GitHub Actions가 1시간마다, 그리고 근무 알림 시각(8·10·13·15·17시)에 실행해요. 시간대는 TZ=Asia/Seoul 기준이에요.
 import { readFileSync } from 'node:fs';
 
 const LUNAR = JSON.parse(readFileSync(new URL('./lunar.json', import.meta.url), 'utf8'));
